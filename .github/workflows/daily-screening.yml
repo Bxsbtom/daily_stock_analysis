@@ -1,0 +1,68 @@
+name: 每日选股与策略跟踪
+
+on:
+  # 定时触发 - 周一到周五北京时间 18:30 (UTC 10:30)，在大盘复盘之后
+  schedule:
+    - cron: '30 10 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: '强制运行（跳过交易日检查）'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: daily-screening
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  screening:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 设置 Python 环境
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 安装依赖
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 每日选股与策略跟踪
+        env:
+          SCREENING_ENABLED: 'true'
+          FORCE_RUN: ${{ github.event.inputs.force_run || 'false' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scripts/daily_screening.py
+
+      - name: 保存跟踪记录
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/strategy_tracking.csv reports/screening-*.md 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "No tracking changes to commit"
+          else
+            git commit -m "chore: update daily screening tracking"
+            git push
+          fi
+
+      - name: 上传选股报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screening-reports-${{ github.run_number }}
+          path: reports/screening-*.md
+          if-no-files-found: ignore
+          retention-days: 30
